@@ -2,10 +2,12 @@ import React, { useEffect, useState, useRef } from 'react';
 import { apiGet, apiPost } from './api.js';
 import RainOutToggle from './RainOutToggle.jsx';
 import GiftAdmin from './GiftAdmin.jsx';
+import useAppShell from './useAppShell.js';
 
 const TOKEN_KEY = 'ark_admin_token';
 
 export default function Admin() {
+  useAppShell('admin', 'ARK Admin');
   const [token, setToken] = useState(localStorage.getItem(TOKEN_KEY) || '');
   const [authed, setAuthed] = useState(false);
   const [checking, setChecking] = useState(false);

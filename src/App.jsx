@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiGet, apiPost } from './api.js';
 import WeatherBanner from './WeatherBanner.jsx';
+import CancelledBanner from './CancelledBanner.jsx';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -42,6 +43,7 @@ export default function App() {
       </header>
 
       <WeatherBanner />
+      <CancelledBanner />
 
       <div className="category-toggle">
         <button

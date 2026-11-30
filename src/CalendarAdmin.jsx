@@ -5,6 +5,7 @@ import {
   monthGrid, shiftMonth, todayStr, money, DAY_NAMES,
 } from './calUtil.js';
 import './calendar.css';
+import useAppShell from './useAppShell.js';
 
 const SESSION_KEY = 'ark_cal_session';
 const REPEATS = [
@@ -28,6 +29,7 @@ function useApi(session, onExpired) {
 }
 
 export default function CalendarAdmin() {
+  useAppShell('calendar', 'ARK Calendar');
   const [session, setSession] = useState(() => { try { return localStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; } });
 
   function save(s) { setSession(s); try { if (s) localStorage.setItem(SESSION_KEY, s); else localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ } }
@@ -462,13 +464,14 @@ function RequestsSheet({ requests, post, onClose, onChanged }) {
 function SettingsSheet({ get, post, onClose }) {
   const [s, setS] = useState(null);
   const [feed, setFeed] = useState('');
+  const [widget, setWidget] = useState('');
   const [msg, setMsg] = useState('');
   const [bookingCode, setBookingCode] = useState('');
   const [newCode, setNewCode] = useState('');
 
   useEffect(() => {
     get('calSettings').then((r) => { if (!r.error) setS(r); else setMsg(r.error); });
-    get('calFeedInfo').then((r) => { if (r.url) setFeed(r.url); });
+    get('calFeedInfo').then((r) => { if (r.url) setFeed(r.url); if (r.widgetUrl) setWidget(r.widgetUrl); });
   }, []); // eslint-disable-line
 
   if (!s) return <Sheet title="Settings" onClose={onClose}>{msg ? <div className="cal-error">{msg}</div> : <div className="cal-empty">Loading…</div>}</Sheet>;
@@ -496,6 +499,14 @@ function SettingsSheet({ get, post, onClose }) {
     if (!window.confirm('Make a new link? The old Skylight link will stop working and you will need to paste the new one into Skylight.')) return;
     const res = await post('calRegenFeedKey');
     if (res.url) { setFeed(res.url); setMsg('New link created.'); } else setMsg(res.error || 'Could not create a link.');
+  }
+  async function regenWidget() {
+    if (!window.confirm('Make a new widget link? The old one will stop working and you will need to paste the new one into your iPhone widget script.')) return;
+    const res = await post('calRegenWidgetKey');
+    if (res.widgetUrl) { setWidget(res.widgetUrl); setMsg('New widget link created.'); } else setMsg(res.error || 'Could not create a link.');
+  }
+  async function copyWidget() {
+    try { await navigator.clipboard.writeText(widget); setMsg('Widget link copied.'); } catch (e) { setMsg('Press and hold the link to copy it.'); }
   }
   async function copyFeed() {
     try { await navigator.clipboard.writeText(feed); setMsg('Link copied.'); } catch (e) { setMsg('Press and hold the link to copy it.'); }
@@ -537,6 +548,14 @@ function SettingsSheet({ get, post, onClose }) {
       <div className="cal-row">
         <button className="cal-btn small" disabled={!feed} onClick={copyFeed}>Copy link</button>
         <button className="cal-btn small danger" onClick={regen}>Make a new link</button>
+      </div>
+
+      <h3 style={{ margin: '10px 0 0', fontSize: 15 }}>iPhone widget link</h3>
+      <div className="cal-note">Paste this into the ARK widget script in the Scriptable app. Anyone with it can see today&rsquo;s clients and amounts, so keep it private.</div>
+      {widget && <div className="cal-link">{widget}</div>}
+      <div className="cal-row">
+        <button className="cal-btn small" disabled={!widget} onClick={copyWidget}>Copy link</button>
+        <button className="cal-btn small danger" onClick={regenWidget}>Make a new link</button>
       </div>
 
       <h3 style={{ margin: '10px 0 0', fontSize: 15 }}>Change calendar access code</h3>
