@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { apiGet, apiPost } from './api.js';
 import RainOutToggle from './RainOutToggle.jsx';
 import GiftAdmin from './GiftAdmin.jsx';
@@ -137,6 +137,8 @@ function Dashboard({ token }) {
         <RosterTab token={token} clinics={adminClinics} onMarkPaid={markPaid} onDelete={deleteSignup} />
       ) : tab === 'packLookup' ? (
         <PackLookupTab token={token} />
+      ) : tab === 'signups' ? (
+        <BookingsView rows={data.signups || []} onMarkPaid={markPaid} onDelete={deleteSignup} />
       ) : (
         <div style={{ padding: '16px 20px 40px', overflowX: 'auto' }}>
           <DataTable
@@ -152,6 +154,154 @@ function Dashboard({ token }) {
   );
 }
 
+/* ---------- Bookings tab: week / month views and sorting ---------- */
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** 'yyyy-mm-dd' for a sheet date, whether it arrives as plain text or an ISO timestamp. */
+function ymd(v) {
+  if (!v) return '';
+  const str = String(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const d = new Date(v);
+  if (isNaN(d)) return '';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function parseYmd(str) {
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function toYmd(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function prettyDate(v) {
+  const s = ymd(v);
+  if (!s) return String(v ?? '');
+  const d = parseYmd(s);
+  return `${DOW[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+}
+
+/** First and last day (inclusive, as 'yyyy-mm-dd') of the week (Sun–Sat) or month holding `anchor`. */
+function rangeFor(view, anchor) {
+  const a = parseYmd(anchor);
+  if (view === 'week') {
+    const start = new Date(a.getFullYear(), a.getMonth(), a.getDate() - a.getDay());
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    return { from: toYmd(start), to: toYmd(end), start, end };
+  }
+  const start = new Date(a.getFullYear(), a.getMonth(), 1);
+  const end = new Date(a.getFullYear(), a.getMonth() + 1, 0);
+  return { from: toYmd(start), to: toYmd(end), start, end };
+}
+
+function rangeLabel(view, anchor) {
+  const { start, end } = rangeFor(view, anchor);
+  if (view === 'month') return `${MONTHS[start.getMonth()]} ${start.getFullYear()}`;
+  const f = (d) => `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
+  return `${f(start)} – ${f(end)}, ${end.getFullYear()}`;
+}
+
+function shiftAnchor(view, anchor, dir) {
+  const a = parseYmd(anchor);
+  return toYmd(view === 'week'
+    ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7 * dir)
+    : new Date(a.getFullYear(), a.getMonth() + dir, 1));
+}
+
+function BookingsView({ rows, onMarkPaid, onDelete }) {
+  const [view, setView] = useState('all');
+  const [anchor, setAnchor] = useState(() => toYmd(new Date()));
+  const [sort, setSort] = useState(null); // { key, dir } — null keeps the sheet's order (newest entered first)
+
+  function chooseSort(key) {
+    setSort((prev) => (prev && prev.key === key
+      ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+      : { key, dir: 'asc' }));
+  }
+
+  const shown = useMemo(() => {
+    let list = rows;
+    if (view !== 'all') {
+      const { from, to } = rangeFor(view, anchor);
+      list = list.filter((r) => {
+        const d = ymd(r.SessionDate);
+        return d >= from && d <= to;
+      });
+    }
+    // Week and month views read best oldest-to-newest unless he picks another sort.
+    const active = sort || (view !== 'all' ? { key: 'SessionDate', dir: 'asc' } : null);
+    if (!active) return list;
+    const text = (v) => String(v ?? '').toLowerCase();
+    const byDate = (a, b) => ymd(a.SessionDate).localeCompare(ymd(b.SessionDate));
+    const byClinic = (a, b) => text(a.ClinicID).localeCompare(text(b.ClinicID));
+    const byName = (a, b) => text(a.ClientName).localeCompare(text(b.ClientName)) || text(a.ChildName).localeCompare(text(b.ChildName));
+    const chain = {
+      SessionDate: [byDate, byClinic, byName],
+      ClinicID: [byClinic, byDate, byName],
+      ClientName: [byName, byDate, byClinic],
+    }[active.key];
+    const sign = active.dir === 'asc' ? 1 : -1;
+    return list.slice().sort((a, b) => {
+      for (const fn of chain) {
+        const r = fn(a, b);
+        if (r) return r * sign;
+      }
+      return 0;
+    });
+  }, [rows, view, anchor, sort]);
+
+  const today = toYmd(new Date());
+  const isCurrent = view !== 'all' && rangeFor(view, anchor).from === rangeFor(view, today).from;
+
+  return (
+    <div style={{ padding: '16px 20px 40px' }}>
+      <div className="category-toggle" style={{ margin: '0 0 10px' }}>
+        {[['all', 'All'], ['week', 'By Week'], ['month', 'By Month']].map(([v, label]) => (
+          <button key={v} className={view === v ? 'active' : ''} onClick={() => setView(v)}>{label}</button>
+        ))}
+      </div>
+
+      {view !== 'all' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+          <button className="option-pill" style={{ padding: '6px 12px' }} onClick={() => setAnchor(shiftAnchor(view, anchor, -1))} aria-label={`Previous ${view}`}>‹</button>
+          <strong style={{ minWidth: 150, textAlign: 'center' }}>{rangeLabel(view, anchor)}</strong>
+          <button className="option-pill" style={{ padding: '6px 12px' }} onClick={() => setAnchor(shiftAnchor(view, anchor, 1))} aria-label={`Next ${view}`}>›</button>
+          {!isCurrent && (
+            <button className="option-pill" style={{ padding: '6px 12px' }} onClick={() => setAnchor(today)}>
+              This {view}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
+        {shown.length} booking{shown.length === 1 ? '' : 's'}
+        {view !== 'all' ? ` in this ${view}` : ''} · tap Name, Date or Clinic in the header to sort
+      </div>
+
+      <div style={{ overflowX: 'auto' }}>
+        {shown.length === 0 ? (
+          <div className="empty-state">No bookings in this {view === 'all' ? 'list' : view}.</div>
+        ) : (
+          <DataTable
+            rows={shown}
+            tab="signups"
+            onMarkPaid={onMarkPaid}
+            onDelete={onDelete}
+            sort={sort || (view !== 'all' ? { key: 'SessionDate', dir: 'asc' } : null)}
+            onSort={chooseSort}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function labelFor(t) {
   return { roster: 'Roster', packLookup: 'Pack Lookup', signups: 'Bookings', packs: 'Packs', stringingOrders: 'Stringing', makeupCredits: 'Makeup Credits', clinics: 'Clinics' }[t];
 }
@@ -163,7 +313,9 @@ const SHEET_META = {
   makeupCredits: { idCol: 'CreditID', columns: ['ClientName', 'OriginClinicID', 'OriginDate', 'Status', 'ExpiryDate'] },
 };
 
-function DataTable({ rows, tab, onMarkPaid, onMarkComplete, onDelete }) {
+const SORTABLE = { ClientName: 'Name', SessionDate: 'Date', ClinicID: 'Clinic' };
+
+function DataTable({ rows, tab, onMarkPaid, onMarkComplete, onDelete, sort, onSort }) {
   const meta = SHEET_META[tab];
   if (!rows || rows.length === 0) return <div className="empty-state">Nothing here yet.</div>;
 
@@ -171,11 +323,28 @@ function DataTable({ rows, tab, onMarkPaid, onMarkComplete, onDelete }) {
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
       <thead>
         <tr>
-          {meta.columns.map((c) => (
-            <th key={c} style={{ textAlign: 'left', padding: '8px 10px', borderBottom: '2px solid var(--line)', fontFamily: 'var(--font-mono)', fontWeight: 400, color: 'var(--muted)' }}>
-              {c}
-            </th>
-          ))}
+          {meta.columns.map((c) => {
+            const canSort = onSort && SORTABLE[c];
+            const active = canSort && sort && sort.key === c;
+            return (
+              <th
+                key={c}
+                aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
+                style={{ textAlign: 'left', padding: '8px 10px', borderBottom: '2px solid var(--line)', fontFamily: 'var(--font-mono)', fontWeight: 400, color: active ? 'var(--ink)' : 'var(--muted)' }}
+              >
+                {canSort ? (
+                  <button
+                    type="button"
+                    onClick={() => onSort(c)}
+                    title={`Sort by ${SORTABLE[c].toLowerCase()}`}
+                    style={{ all: 'unset', cursor: 'pointer', textDecoration: 'underline dotted', textUnderlineOffset: 3 }}
+                  >
+                    {c}{active ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                  </button>
+                ) : c}
+              </th>
+            );
+          })}
           {meta.columns.includes('PaymentStatus') && <th style={{ padding: '8px 10px', borderBottom: '2px solid var(--line)' }} />}
           {tab === 'stringingOrders' && <th style={{ padding: '8px 10px', borderBottom: '2px solid var(--line)' }} />}
           {tab === 'signups' && <th style={{ padding: '8px 10px', borderBottom: '2px solid var(--line)' }} />}
@@ -185,7 +354,9 @@ function DataTable({ rows, tab, onMarkPaid, onMarkComplete, onDelete }) {
         {rows.map((row, i) => (
           <tr key={i} style={{ borderBottom: '1px solid var(--line)' }}>
             {meta.columns.map((c) => (
-              <td key={c} style={{ padding: '8px 10px' }}>{String(row[c] ?? '')}</td>
+              <td key={c} style={{ padding: '8px 10px' }}>
+                {tab === 'signups' && c === 'SessionDate' ? prettyDate(row[c]) : String(row[c] ?? '')}
+              </td>
             ))}
             {meta.columns.includes('PaymentStatus') && (
               <td style={{ padding: '8px 10px' }}>
@@ -1140,30 +1311,32 @@ function WalkInForm({ token, clinics, onAdded }) {
           {loadingDates && <div className="loading-state">Loading dates…</div>}
           {!loadingDates && (
             <div>
-              {dates.map((d) => {
-                const checked = selectedDates.includes(d.date);
-                const atLimit = !checked && selectedDates.length >= packLimit;
-                return (
-                  <label
-                    key={d.date}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', marginBottom: 6,
-                      border: '1px solid var(--line)', borderRadius: 10,
-                      background: checked ? 'rgba(27, 58, 46, 0.08)' : 'transparent',
-                      opacity: atLimit ? 0.5 : 1, cursor: atLimit ? 'not-allowed' : 'pointer',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {dates.map((d) => {
+                  const checked = selectedDates.includes(d.date);
+                  const atLimit = !checked && selectedDates.length >= packLimit;
+                  const [yy, mm, dd] = d.date.split('-').map(Number);
+                  const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay()];
+                  return (
+                    <button
+                      type="button"
+                      key={d.date}
+                      aria-pressed={checked}
                       disabled={atLimit}
-                      onChange={() => setSelectedDates((prev) => (checked ? prev.filter((x) => x !== d.date) : [...prev, d.date]))}
-                    />
-                    <span style={{ flex: 1 }}>{d.date}{d.past ? ' (already happened)' : ''}</span>
-                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>{d.spotsLeft} spots left</span>
-                  </label>
-                );
-              })}
+                      onClick={() => setSelectedDates((prev) => (checked ? prev.filter((x) => x !== d.date) : [...prev, d.date]))}
+                      style={{
+                        display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 64, padding: '6px 10px',
+                        border: '1px solid ' + (checked ? 'var(--ink)' : 'var(--line)'), borderRadius: 10,
+                        background: checked ? 'var(--ink)' : 'transparent', color: checked ? '#fff' : 'inherit',
+                        opacity: atLimit ? 0.5 : 1, cursor: atLimit ? 'not-allowed' : 'pointer', font: 'inherit', lineHeight: 1.25,
+                      }}
+                    >
+                      <span style={{ fontWeight: 700, fontSize: 14 }}>{wd} {mm}/{dd}</span>
+                      <span style={{ fontSize: 11, opacity: 0.8 }}>{d.past ? 'already happened' : `${d.spotsLeft} left`}</span>
+                    </button>
+                  );
+                })}
+              </div>
               {packLimit !== Infinity && (
                 <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
                   This pack has {packLimit} session{packLimit === 1 ? '' : 's'} left, so you can select up to {packLimit} date{packLimit === 1 ? '' : 's'}.

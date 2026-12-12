@@ -85,6 +85,7 @@ function CalendarApp({ session, onLogout }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null); // event form state
+  const [clinicView, setClinicView] = useState(null); // auto clinic line whose attendees are open
   const [panel, setPanel] = useState(null); // 'calendars' | 'requests' | 'settings'
   const [requests, setRequests] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -145,7 +146,7 @@ function CalendarApp({ session, onLogout }) {
     });
   }
   function editItem(i) {
-    if (i.auto) return;
+    if (i.auto) { setClinicView(i); return; }
     setEditing({
       eventId: i.eventId, calendarId: i.calendarId, name: i.name, amount: i.amount || '', date: i.date,
       allDay: !i.startTime, startTime: i.startTime || '09:00', endTime: i.endTime || '10:00', repeat: i.repeat, repeatUntil: i.repeatUntil, occurrenceDate: i.date,
@@ -239,6 +240,7 @@ function CalendarApp({ session, onLogout }) {
           onClose={() => setEditing(null)} onDone={() => { setEditing(null); refresh(); }}
         />
       )}
+      {clinicView && <AttendeesSheet item={clinicView} get={get} onClose={() => setClinicView(null)} />}
       {panel === 'calendars' && <CalendarsSheet calendars={data.calendars} post={post} onClose={() => setPanel(null)} onChanged={refresh} />}
       {panel === 'requests' && <RequestsSheet requests={requests} post={post} onClose={() => setPanel(null)} onChanged={refresh} />}
       {panel === 'settings' && <SettingsSheet get={get} post={post} onClose={() => setPanel(null)} />}
@@ -254,7 +256,7 @@ function DayPanel({ date, items, calById, onEdit, onAdd, compact }) {
       {items.map((i) => {
         const cal = calById[i.calendarId];
         return (
-          <button key={i.key} className={`cal-ev ${i.auto ? 'auto' : ''}`} onClick={() => onEdit(i)} disabled={i.auto}>
+          <button key={i.key} className={`cal-ev ${i.auto ? 'auto' : ''}`} onClick={() => onEdit(i)}>
             <span className="bar" style={{ background: cal ? cal.color : '#999' }} />
             <span className="body">
               <span className="nm">{i.name}{i.auto ? ' (auto)' : ''}</span>
@@ -269,6 +271,48 @@ function DayPanel({ date, items, calById, onEdit, onAdd, compact }) {
       })}
       <button className="cal-btn small" style={{ alignSelf: 'flex-start' }} onClick={onAdd}>+ Add event</button>
     </div>
+  );
+}
+
+function AttendeesSheet({ item, get, onClose }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let off = false;
+    get('calClinicAttendees', { clinicId: item.clinicId, date: item.date }).then((r) => {
+      if (off) return;
+      if (r && r.error) setError(r.error); else setData(r);
+    }).catch(() => { if (!off) setError('Could not load the attendees.'); });
+    return () => { off = true; };
+  }, [item.clinicId, item.date]); // eslint-disable-line
+
+  return (
+    <Sheet title={item.name} onClose={onClose}>
+      <div className="cal-empty" style={{ marginTop: 0 }}>
+        {longDay(item.date)}{item.startTime ? ` · ${fmtTime(item.startTime)} – ${fmtTime(item.endTime)}` : ''}
+      </div>
+      {error && <div className="cal-error">{error}</div>}
+      {!data && !error && <div className="cal-empty">Loading…</div>}
+      {data && data.attendees.length === 0 && <div className="cal-empty">No one is signed up for this day.</div>}
+      {data && data.attendees.map((a, n) => (
+        <div key={n} className="cal-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{a.childName ? `${a.childName} (${a.name})` : a.name}</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              {[a.payment, a.status].filter(Boolean).join(' · ')}
+            </div>
+          </div>
+          <div style={{ fontWeight: 700 }}>{money(a.amount)}</div>
+        </div>
+      ))}
+      {data && data.attendees.length > 0 && (
+        <div className="cal-row" style={{ justifyContent: 'space-between', fontWeight: 700 }}>
+          <span>{data.attendees.length} player{data.attendees.length === 1 ? '' : 's'}</span>
+          <span>{money(data.total)}</span>
+        </div>
+      )}
+    </Sheet>
   );
 }
 

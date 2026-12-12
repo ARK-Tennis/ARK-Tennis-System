@@ -46,7 +46,7 @@
   display: flex; align-items: stretch; gap: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--ivory);
   padding: 0; overflow: hidden; text-align: left; font-family: var(--font-body); cursor: pointer; width: 100%;
 }
-.cal-ev.auto { cursor: default; }
+.cal-ev.auto { cursor: pointer; }
 .cal-ev .bar { width: 8px; flex: 0 0 auto; }
 .cal-ev .body { flex: 1; padding: 9px 4px 9px 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .cal-ev .nm { font-weight: 700; font-size: 15px; color: var(--charcoal); overflow-wrap: anywhere; }
