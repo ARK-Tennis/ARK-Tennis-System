@@ -309,7 +309,7 @@ function labelFor(t) {
 const SHEET_META = {
   signups: { idCol: 'SignupID', columns: ['ClientName', 'ChildName', 'ClinicID', 'SessionDate', 'PlanType', 'PaymentMethod', 'PaymentStatus', 'Source'] },
   packs: { idCol: 'PackId', columns: ['ClientName', 'ChildName', 'PackGroup', 'SessionsRemaining', 'ExpiryDate', 'PricePaid', 'PaymentMethod', 'PaymentStatus'] },
-  stringingOrders: { idCol: 'OrderID', columns: ['ClientName', 'RacketDescription', 'StringID', 'Tension', 'DateReceived', 'DateCompleted', 'PaymentMethod', 'PaymentStatus', 'Status'] },
+  stringingOrders: { idCol: 'OrderID', columns: ['ClientName', 'RacketDescription', 'StringID', 'Tension', 'Fee', 'DateReceived', 'DateCompleted', 'PaymentMethod', 'PaymentStatus', 'Status'] },
   makeupCredits: { idCol: 'CreditID', columns: ['ClientName', 'OriginClinicID', 'OriginDate', 'Status', 'ExpiryDate'] },
 };
 
@@ -355,7 +355,9 @@ function DataTable({ rows, tab, onMarkPaid, onMarkComplete, onDelete, sort, onSo
           <tr key={i} style={{ borderBottom: '1px solid var(--line)' }}>
             {meta.columns.map((c) => (
               <td key={c} style={{ padding: '8px 10px' }}>
-                {tab === 'signups' && c === 'SessionDate' ? prettyDate(row[c]) : String(row[c] ?? '')}
+                {tab === 'signups' && c === 'SessionDate' ? prettyDate(row[c])
+                  : tab === 'stringingOrders' && c === 'Fee' ? (row[c] === '' || row[c] == null ? '' : `$${row[c]}`)
+                  : String(row[c] ?? '')}
               </td>
             ))}
             {meta.columns.includes('PaymentStatus') && (
@@ -926,11 +928,13 @@ function StringingOrderForm({ token, onAdded }) {
   const [racketDescription, setRacketDescription] = useState('');
   const [stringId, setStringId] = useState('');
   const [tension, setTension] = useState('');
+  const [fee, setFee] = useState('');
   const [gripAddOn, setGripAddOn] = useState('');
   const [clientName, setClientName] = useState('');
   const [contactValue, setContactValue] = useState('');
   const [dateReceived, setDateReceived] = useState(new Date().toISOString().slice(0, 10));
   const [paymentMethod, setPaymentMethod] = useState('other');
+  const [markPaid, setMarkPaid] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -948,17 +952,21 @@ function StringingOrderForm({ token, onAdded }) {
     setSubmitting(true);
     await apiPost('adminAddStringingOrder', {
       token, racketDescription, stringId: stringId.trim(), tension, gripAddOn,
-      clientName, contactValue, dateReceived, paymentMethod
+      clientName, contactValue, dateReceived, paymentMethod,
+      fee: fee === '' ? '' : Number(fee),
+      markPaid: markPaid && (paymentMethod === 'venmo' || paymentMethod === 'zelle'),
     });
     setSubmitting(false);
     setRacketDescription('');
     setStringId('');
     setTension('');
+    setFee('');
     setGripAddOn('');
     setClientName('');
     setContactValue('');
     setDateReceived(new Date().toISOString().slice(0, 10));
     setPaymentMethod('other');
+    setMarkPaid(false);
     onAdded();
     setOpen(false);
   }
@@ -1007,6 +1015,10 @@ function StringingOrderForm({ token, onAdded }) {
         </div>
       )}
       <div className="field">
+        <label>Fee charged ($) — string + labor</label>
+        <input type="number" min="0" step="0.01" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="e.g. 40" />
+      </div>
+      <div className="field">
         <label>Date Received</label>
         <input type="date" value={dateReceived} onChange={(e) => setDateReceived(e.target.value)} />
       </div>
@@ -1020,6 +1032,19 @@ function StringingOrderForm({ token, onAdded }) {
           ))}
         </div>
       </div>
+      {(paymentMethod === 'venmo' || paymentMethod === 'zelle') && (
+        <div className="field">
+          <label>Payment already received?</label>
+          <div className="option-row">
+            <div className={`option-pill ${markPaid ? 'active' : ''}`} onClick={() => setMarkPaid(!markPaid)}>
+              {markPaid ? '✓ Marked as paid' : 'Mark as paid'}
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 6 }}>
+            Left unmarked, it stays pending until the payment email is matched or you mark it paid later.
+          </div>
+        </div>
+      )}
       <div className="option-row">
         <button className="submit-btn" disabled={!canSubmit || submitting} onClick={submit}>
           {submitting ? 'Adding…' : 'Add Stringing Order'}
