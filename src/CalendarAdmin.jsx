@@ -240,7 +240,7 @@ function CalendarApp({ session, onLogout }) {
           onClose={() => setEditing(null)} onDone={() => { setEditing(null); refresh(); }}
         />
       )}
-      {clinicView && <AttendeesSheet item={clinicView} get={get} onClose={() => setClinicView(null)} />}
+      {clinicView && <ClassSheet item={clinicView} get={get} post={post} onChanged={refresh} onClose={() => setClinicView(null)} />}
       {panel === 'calendars' && <CalendarsSheet calendars={data.calendars} post={post} onClose={() => setPanel(null)} onChanged={refresh} />}
       {panel === 'requests' && <RequestsSheet requests={requests} post={post} onClose={() => setPanel(null)} onChanged={refresh} />}
       {panel === 'settings' && <SettingsSheet get={get} post={post} onClose={() => setPanel(null)} />}
@@ -274,18 +274,46 @@ function DayPanel({ date, items, calById, onEdit, onAdd, compact }) {
   );
 }
 
-function AttendeesSheet({ item, get, onClose }) {
+/** A clinic day opened from the calendar: roster, add a walk-in, mark paid, delete a signup, cancel the class. */
+function ClassSheet({ item, get, post, onChanged, onClose }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [mode, setMode] = useState(null); // null | 'walkin' | 'cancel'
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
 
   useEffect(() => {
     let off = false;
     get('calClinicAttendees', { clinicId: item.clinicId, date: item.date }).then((r) => {
       if (off) return;
-      if (r && r.error) setError(r.error); else setData(r);
-    }).catch(() => { if (!off) setError('Could not load the attendees.'); });
+      if (r && r.error) setError(r.error); else { setData(r); setError(''); }
+    }).catch(() => { if (!off) setError('Could not load the class.'); });
     return () => { off = true; };
-  }, [item.clinicId, item.date]); // eslint-disable-line
+  }, [item.clinicId, item.date, reloadKey]); // eslint-disable-line
+
+  function changed() { setReloadKey((k) => k + 1); onChanged(); }
+
+  async function markPaid(a) {
+    setBusy(true); setError(''); setNote('');
+    const res = await post('calMarkSignupPaid', { signupId: a.signupId });
+    setBusy(false);
+    if (res.error) setError(res.error); else { setNote(`${a.childName || a.name} marked paid.`); changed(); }
+  }
+
+  async function remove(a) {
+    const who = a.childName ? `${a.childName} (${a.name})` : a.name;
+    const lines = [`Delete ${who} from this class?`];
+    if (a.planType === 'pack') lines.push('They paid with a pack, so the session goes back to the pack.');
+    if (String(a.status).toLowerCase() === 'paid' && a.planType !== 'pack') lines.push('This is marked PAID. Deleting does NOT refund any money.');
+    if (!window.confirm(lines.join('\n\n'))) return;
+    setBusy(true); setError(''); setNote('');
+    const res = await post('calDeleteClinicSignup', { signupId: a.signupId });
+    setBusy(false);
+    if (res.error) setError(res.error); else { setNote(`${who} removed.`); changed(); }
+  }
+
+  const players = data ? data.attendees.length : 0;
 
   return (
     <Sheet title={item.name} onClose={onClose}>
@@ -293,26 +321,193 @@ function AttendeesSheet({ item, get, onClose }) {
         {longDay(item.date)}{item.startTime ? ` · ${fmtTime(item.startTime)} – ${fmtTime(item.endTime)}` : ''}
       </div>
       {error && <div className="cal-error">{error}</div>}
+      {note && <div className="cal-ok">{note}</div>}
       {!data && !error && <div className="cal-empty">Loading…</div>}
-      {data && data.attendees.length === 0 && <div className="cal-empty">No one is signed up for this day.</div>}
-      {data && data.attendees.map((a, n) => (
-        <div key={n} className="cal-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
-          <div style={{ minWidth: 0 }}>
+      {data && data.cancelled && <div className="cal-error">This class is cancelled.</div>}
+      {data && players === 0 && <div className="cal-empty">No one is signed up for this day.</div>}
+      {data && data.attendees.map((a) => (
+        <div key={a.signupId} className="cal-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{a.childName ? `${a.childName} (${a.name})` : a.name}</div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-              {[a.payment, a.status].filter(Boolean).join(' · ')}
-            </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{[a.payment, a.status].filter(Boolean).join(' · ')}</div>
+            {!data.cancelled && (
+              <div className="cal-row" style={{ marginTop: 6 }}>
+                {String(a.status).toLowerCase() === 'pending' && (
+                  <button className="cal-btn small" disabled={busy} onClick={() => markPaid(a)}>Mark paid</button>
+                )}
+                <button className="cal-btn small danger" disabled={busy} onClick={() => remove(a)}>Delete</button>
+              </div>
+            )}
           </div>
           <div style={{ fontWeight: 700 }}>{money(a.amount)}</div>
         </div>
       ))}
-      {data && data.attendees.length > 0 && (
+      {data && players > 0 && (
         <div className="cal-row" style={{ justifyContent: 'space-between', fontWeight: 700 }}>
-          <span>{data.attendees.length} player{data.attendees.length === 1 ? '' : 's'}</span>
+          <span>{players} player{players === 1 ? '' : 's'}</span>
           <span>{money(data.total)}</span>
         </div>
       )}
+
+      {data && !data.cancelled && mode === null && (
+        <div className="cal-row" style={{ marginTop: 4 }}>
+          <button className="cal-btn primary" onClick={() => { setMode('walkin'); setNote(''); }}>+ Add walk-in</button>
+          <button className="cal-btn danger" onClick={() => { setMode('cancel'); setNote(''); }}>Cancel this class</button>
+        </div>
+      )}
+
+      {data && mode === 'walkin' && (
+        <WalkInPanel
+          data={data} item={item} get={get} post={post}
+          onDone={(who) => { setMode(null); setNote(`${who} added.`); changed(); }}
+          onBack={() => setMode(null)}
+        />
+      )}
+
+      {data && mode === 'cancel' && (
+        <CancelPanel
+          data={data} item={item} post={post}
+          onDone={() => { onChanged(); onClose(); }}
+          onBack={() => setMode(null)}
+        />
+      )}
     </Sheet>
+  );
+}
+
+function CancelPanel({ data, item, post, onDone, onBack }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function go() {
+    setBusy(true); setError('');
+    const res = await post('calCancelClass', { clinicId: item.clinicId, date: item.date, reason });
+    setBusy(false);
+    if (res.error) setError(res.error); else onDone();
+  }
+  const n = data.attendees.length;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px solid var(--line)', paddingTop: 10 }}>
+      <strong>Cancel {item.name} on {longDay(item.date)}?</strong>
+      <div className="cal-note">
+        {n > 0
+          ? `${n} player${n === 1 ? '' : 's'} signed up. Anyone who paid with a pack gets the session back; everyone else gets a makeup credit. `
+          : 'No one is signed up. '}
+        A cancelled notice also shows on the booking page, and the class leaves your calendar.
+      </div>
+      <div className="field"><label>Reason (optional)</label><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Rain" maxLength={120} /></div>
+      {error && <div className="cal-error">{error}</div>}
+      <div className="cal-row">
+        <button className="cal-btn danger" disabled={busy} onClick={go}>{busy ? 'Cancelling…' : 'Yes, cancel class'}</button>
+        <button className="cal-btn" disabled={busy} onClick={onBack}>Keep class</button>
+      </div>
+    </div>
+  );
+}
+
+function WalkInPanel({ data, item, get, post, onDone, onBack }) {
+  const [name, setName] = useState('');
+  const [child, setChild] = useState('');
+  const [email, setEmail] = useState('');
+  const [method, setMethod] = useState('other');
+  const [markPaid, setMarkPaid] = useState(false);
+  const [pack, setPack] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [suggest, setSuggest] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const timer = React.useRef(null);
+
+  function typeName(v) {
+    setName(v); setPack(null);
+    if (timer.current) clearTimeout(timer.current);
+    if (v.trim().length < 2) { setSuggest([]); return; }
+    timer.current = setTimeout(() => {
+      get('calClientSearch', { q: v.trim() }).then((r) => setSuggest(Array.isArray(r) ? r.slice(0, 5) : [])).catch(() => {});
+    }, 250);
+  }
+  function pick(s) { setName(s.name); setEmail(s.email); setSuggest([]); setPack(null); }
+
+  async function checkPack() {
+    setChecking(true); setError('');
+    try {
+      const res = await apiGet('myPack', { packGroup: data.packGroup, contactValue: email.trim(), childName: child });
+      setPack(res);
+      if (res && res.found) setMethod('pack');
+    } catch (e) { setError('Could not check for a pack.'); }
+    setChecking(false);
+  }
+
+  async function add() {
+    setBusy(true); setError('');
+    const usingPack = method === 'pack' && pack && pack.found;
+    const res = await post('calAddWalkIn', {
+      clinicId: item.clinicId, date: item.date, clientName: name, childName: child, contactValue: email.trim(),
+      paymentMethod: usingPack ? undefined : method, packId: usingPack ? pack.packId : undefined,
+      markPaid: markPaid && (method === 'venmo' || method === 'zelle'),
+    });
+    setBusy(false);
+    if (res.error) setError(res.error); else onDone(name.trim());
+  }
+
+  const canAdd = name.trim() && (method !== 'pack' || (pack && pack.found));
+  const pill = (key, label) => (
+    <button key={key} type="button" className={`cal-btn small ${method === key ? 'active' : ''}`} onClick={() => setMethod(key)}>{label}</button>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px solid var(--line)', paddingTop: 10 }}>
+      <strong>Add a walk-in</strong>
+      <div className="field">
+        <label>Name</label>
+        <input value={name} onChange={(e) => typeName(e.target.value)} placeholder="Start typing a name or email…" autoComplete="off" />
+        {suggest.length > 0 && (
+          <div style={{ border: '1px solid var(--line)', borderRadius: 8, marginTop: 4 }}>
+            {suggest.map((s) => (
+              <button key={s.email} type="button" onClick={() => pick(s)} style={{ all: 'unset', display: 'block', width: '100%', boxSizing: 'border-box', padding: '9px 12px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--line)' }}>
+                <strong>{s.name}</strong> — <span style={{ color: 'var(--muted)' }}>{s.email}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {data.category === 'Junior' && (
+        <div className="field"><label>Child&rsquo;s name</label><input value={child} onChange={(e) => { setChild(e.target.value); setPack(null); }} placeholder="Player's name" /></div>
+      )}
+      <div className="field">
+        <label>Email (optional — needed to check for a pack)</label>
+        <div className="cal-row">
+          <input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setPack(null); }} placeholder="you@example.com" style={{ flex: 1, minWidth: 140 }} />
+          <button className="cal-btn small" type="button" disabled={!email.trim() || checking} onClick={checkPack}>{checking ? 'Checking…' : 'Check pack'}</button>
+        </div>
+        {pack && (
+          <div className={pack.found ? 'cal-ok' : 'cal-error'} style={{ marginTop: 4 }}>
+            {pack.found ? `Pack found — ${pack.sessionsRemaining} session(s) left.` : 'No active pack found for this email at this class price.'}
+          </div>
+        )}
+      </div>
+      <div className="field">
+        <label>Payment</label>
+        <div className="cal-row">
+          {pack && pack.found && pill('pack', 'Use pack')}
+          {pill('venmo', 'Venmo')}{pill('zelle', 'Zelle')}{pill('other', 'Cash / check')}
+        </div>
+      </div>
+      {(method === 'venmo' || method === 'zelle') && (
+        <div className="field">
+          <label>Payment already received?</label>
+          <div className="cal-row">
+            <button type="button" className={`cal-btn small ${markPaid ? 'active' : ''}`} onClick={() => setMarkPaid(!markPaid)}>{markPaid ? '✓ Marked as paid' : 'Mark as paid'}</button>
+          </div>
+          <div className="cal-note">Left unmarked, it stays pending until the payment email is matched or you mark it paid.</div>
+        </div>
+      )}
+      {error && <div className="cal-error">{error}</div>}
+      <div className="cal-row">
+        <button className="cal-btn primary" disabled={!canAdd || busy} onClick={add}>{busy ? 'Adding…' : 'Add walk-in'}</button>
+        <button className="cal-btn" disabled={busy} onClick={onBack}>Back</button>
+      </div>
+    </div>
   );
 }
 
