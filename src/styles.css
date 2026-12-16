@@ -139,6 +139,12 @@ a { color: inherit; }
   color: var(--ivory);
 }
 
+/* Six tabs: tighten a little on narrower phones so none get cut off. */
+@media (max-width: 400px) {
+  .category-toggle { gap: 2px; padding: 3px; margin-left: 12px; margin-right: 12px; }
+  .category-toggle button { font-size: 12px; padding: 10px 2px; }
+}
+
 /* ---------- Clinic list ---------- */
 
 .clinic-list {

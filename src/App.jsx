@@ -66,6 +66,7 @@ export default function App() {
         </button>
         <button onClick={() => navigate('/stringing')}>Stringing</button>
         <button onClick={() => navigate('/gift-certificates')}>Gifts</button>
+        <button onClick={() => navigate('/lessons')}>Lessons</button>
       </div>
 
       {category === 'Packs' ? (
