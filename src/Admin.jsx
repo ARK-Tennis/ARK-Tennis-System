@@ -922,7 +922,6 @@ function CancelClassForm({ token, clinics, onCancelled }) {
 
 function StringingOrderForm({ token, onAdded }) {
   const [open, setOpen] = useState(false);
-  const [strings, setStrings] = useState([]);
   const [grips, setGrips] = useState([]);
   const [racketDescription, setRacketDescription] = useState('');
   const [stringId, setStringId] = useState('');
@@ -936,7 +935,6 @@ function StringingOrderForm({ token, onAdded }) {
 
   useEffect(() => {
     if (open) {
-      apiGet('strings').then((data) => setStrings(Array.isArray(data) ? data : []));
       apiGet('grips').then((data) => setGrips(Array.isArray(data) ? data : []));
     }
   }, [open]);
@@ -949,7 +947,7 @@ function StringingOrderForm({ token, onAdded }) {
   async function submit() {
     setSubmitting(true);
     await apiPost('adminAddStringingOrder', {
-      token, racketDescription, stringId, tension, gripAddOn,
+      token, racketDescription, stringId: stringId.trim(), tension, gripAddOn,
       clientName, contactValue, dateReceived, paymentMethod
     });
     setSubmitting(false);
@@ -973,7 +971,7 @@ function StringingOrderForm({ token, onAdded }) {
     );
   }
 
-  const canSubmit = stringId && tension && clientName && dateReceived && paymentMethod;
+  const canSubmit = stringId.trim() && tension && clientName && dateReceived && paymentMethod;
 
   return (
     <div className="booking-form" style={{ paddingTop: 16 }}>
@@ -991,12 +989,7 @@ function StringingOrderForm({ token, onAdded }) {
       </div>
       <div className="field">
         <label>String</label>
-        <select value={stringId} onChange={(e) => setStringId(e.target.value)}>
-          <option value="">Choose a string</option>
-          {strings.map((s) => (
-            <option key={s.stringId} value={s.stringId}>{s.name} ({s.type}) — ${s.price}</option>
-          ))}
-        </select>
+        <input value={stringId} onChange={(e) => setStringId(e.target.value)} placeholder="e.g. Luxilon ALU Power 16L" />
       </div>
       <div className="field">
         <label>Tension (lbs)</label>

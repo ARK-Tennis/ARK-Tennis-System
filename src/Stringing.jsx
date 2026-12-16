@@ -11,7 +11,6 @@ const PAYMENT_METHODS = [
 ];
 
 export default function Stringing() {
-  const [strings, setStrings] = useState([]);
   const [grips, setGrips] = useState([]);
   const [clientName, setClientName] = useState('');
   const [contactMethod, setContactMethod] = useState('email');
@@ -35,19 +34,18 @@ export default function Stringing() {
   }, [contactValue]);
 
   useEffect(() => {
-    apiGet('strings').then((data) => setStrings(Array.isArray(data) ? data : []));
     apiGet('grips').then((data) => setGrips(Array.isArray(data) ? data : []));
   }, []);
 
   const canSubmit =
-    clientName && EMAIL_PATTERN.test(contactValue) && stringId && tension && requestedDate && paymentMethod;
+    clientName && EMAIL_PATTERN.test(contactValue) && stringId.trim() && tension && requestedDate && paymentMethod;
 
   async function handleSubmit() {
     setSubmitting(true);
     try {
       const res = await apiPost('stringingOrder', {
         clientName, contactMethod, contactValue, racketDescription,
-        stringId, tension, gripAddOn, requestedCompletionDate: requestedDate, paymentMethod,
+        stringId: stringId.trim(), tension, gripAddOn, requestedCompletionDate: requestedDate, paymentMethod,
         creditId: credit?.found ? credit.creditId : undefined,
       });
       setResult(res);
@@ -58,7 +56,6 @@ export default function Stringing() {
   }
 
   if (result && !result.error) {
-    const link = result.paymentLink;
     return (
       <div className="page">
         <header className="site-header">
@@ -68,13 +65,7 @@ export default function Stringing() {
         </header>
         <div className="confirmation">
           <h3>Your racket is on the list</h3>
-          {typeof link === 'string' ? (
-            <a className="pay-link" href={link} target="_blank" rel="noreferrer">Pay on Venmo</a>
-          ) : link?.type === 'zelle-info' ? (
-            <p>Send <strong>${link.amount}</strong> via Zelle to <strong>{link.info}</strong>.</p>
-          ) : (
-            <p>We'll follow up about payment for <strong>${link?.amount}</strong> at drop-off or pickup.</p>
-          )}
+          <p>I&rsquo;ll confirm the price with you directly.</p>
           {result.statusLink && (
             <p style={{ fontSize: 13, marginTop: 12 }}>
               Save this link to check on your stringing:<br />
@@ -118,13 +109,8 @@ export default function Stringing() {
         </div>
 
         <div className="field">
-          <label>String Choice</label>
-          <select value={stringId} onChange={(e) => setStringId(e.target.value)}>
-            <option value="">Choose a string</option>
-            {strings.map((s) => (
-              <option key={s.stringId} value={s.stringId}>{s.name} ({s.type}) — ${s.price}</option>
-            ))}
-          </select>
+          <label>String</label>
+          <input value={stringId} onChange={(e) => setStringId(e.target.value)} placeholder="e.g. Luxilon ALU Power 16L" />
         </div>
 
         <div className="field">
