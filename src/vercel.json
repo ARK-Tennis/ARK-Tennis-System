@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/skylight/:key.ics", "destination": "/api/skylight?key=:key" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
